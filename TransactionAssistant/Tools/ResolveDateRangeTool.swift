@@ -81,13 +81,17 @@ struct ResolveDateRangeTool: Tool {
             }
         }
         
-        // Month names in current year
+        // Month names - assume historical (most recent past occurrence)
+        let currentMonth = calendar.component(.month, from: now)
         let monthNames = ["january", "february", "march", "april", "may", "june",
                          "july", "august", "september", "october", "november", "december"]
         for (index, monthName) in monthNames.enumerated() {
             let monthNum = index + 1
-            let startComps = DateComponents(year: currentYear, month: monthNum, day: 1)
-            let endComps = DateComponents(year: currentYear, month: monthNum + 1, day: 0, hour: 23, minute: 59, second: 59)
+            // If the month is <= current month, use current year (most recent past)
+            // If the month is > current month, use previous year (hasn't happened yet this year)
+            let yearToUse = monthNum <= currentMonth ? currentYear : currentYear - 1
+            let startComps = DateComponents(year: yearToUse, month: monthNum, day: 1)
+            let endComps = DateComponents(year: yearToUse, month: monthNum + 1, day: 0, hour: 23, minute: 59, second: 59)
             if let start = calendar.date(from: startComps),
                let end = calendar.date(from: endComps) {
                 ranges[monthName] = (start, end)
