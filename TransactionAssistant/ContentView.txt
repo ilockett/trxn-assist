@@ -1,0 +1,530 @@
+// PersonalisedButtons
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ActionItem: Identifiable, Codable, Transferable, Equatable {
+    let id: UUID
+    let icon: String
+    let label: String
+
+    init(id: String, icon: String, label: String) {
+        self.id = UUID(uuidString: id) ?? UUID()
+        self.icon = icon
+        self.label = label
+    }
+
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: .json)
+    }
+}
+
+// MARK: - Content
+
+struct ContentView: View {
+    @State private var showCustomise = false
+    @State private var yourActions: [ActionItem]
+    @State private var otherActions: [ActionItem]
+
+    static let defaultYourActions = [
+        ActionItem(id: "A0A2B26E-6FA1-4B37-B506-3110D4988555", icon: "printer", label: "Print"),
+        ActionItem(id: "5ADAE297-8352-4E69-B6D7-8B2145CFF1D8", icon: "pencil", label: "Edit"),
+        ActionItem(id: "85559B3B-6CB2-41E7-8A2E-735AF9FD6028", icon: "square.and.arrow.up", label: "Export")
+    ]
+
+    static let defaultOtherActions = [
+        ActionItem(id: "823DC130-6656-4F85-9751-153755EBF669", icon: "square.and.arrow.up.on.square", label: "Share Details"),
+        ActionItem(id: "39951467-DBD5-455F-9E35-9856EC2F8758", icon: "plus.square", label: "Open New"),
+        ActionItem(id: "44891E46-1D91-4CC9-9891-76A96A119C9B", icon: "trash", label: "Delete"),
+        ActionItem(id: "3C6B06AC-B04A-409B-8B67-5E2AA80E4F14", icon: "arrow.triangle.merge", label: "Merge")
+    ]
+
+    init() {
+        _yourActions = State(initialValue: Self.loadActions(key: "yourActions", fallback: Self.defaultYourActions))
+        _otherActions = State(initialValue: Self.loadActions(key: "otherActions", fallback: Self.defaultOtherActions))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            HStack(spacing: 24) {
+                ForEach(yourActions) { item in
+                    ToolbarButton(icon: item.icon, label: item.label, onLongPress: { showCustomise = true })
+                }
+            }
+            .padding()
+            Spacer()
+        }
+        .sheet(isPresented: $showCustomise) {
+            CustomiseSheet(
+                isPresented: $showCustomise,
+                yourActions: $yourActions,
+                otherActions: $otherActions,
+                defaultYourActions: Self.defaultYourActions,
+                defaultOtherActions: Self.defaultOtherActions,
+                saveActions: { yourActions, otherActions in
+                    Self.saveActions(yourActions, key: "yourActions")
+                    Self.saveActions(otherActions, key: "otherActions")
+                }
+            )
+                .presentationDragIndicator(.visible)
+        }
+        .onChange(of: yourActions) { _, newValue in Self.saveActions(newValue, key: "yourActions") }
+        .onChange(of: otherActions) { _, newValue in Self.saveActions(newValue, key: "otherActions") }
+    }
+
+    private static func loadActions(key: String, fallback: [ActionItem]) -> [ActionItem] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let items = try? JSONDecoder().decode([ActionItem].self, from: data) else { return fallback }
+        return items
+    }
+
+    private static func saveActions(_ items: [ActionItem], key: String) {
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+struct ToolbarButton: View {
+    let icon: String
+    let label: String
+    var onLongPress: () -> Void = {}
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 22))
+                .frame(width: 56, height: 56)
+                .background(Color(.systemGray5))
+                .clipShape(Circle())
+                .onLongPressGesture { onLongPress() }
+
+            Text(label)
+                .font(.caption)
+        }
+    }
+}
+
+// MARK: - Customise Sheet
+
+struct CustomiseSheet: View {
+    @Binding var isPresented: Bool
+    @Binding var yourActions: [ActionItem]
+    @Binding var otherActions: [ActionItem]
+    let defaultYourActions: [ActionItem]
+    let defaultOtherActions: [ActionItem]
+    let saveActions: ([ActionItem], [ActionItem]) -> Void
+
+    @State private var targetedActionID: UUID? = nil
+    @State private var draggingItemID: UUID? = nil
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    SectionHeader(title: "Your actions")
+
+                    VStack(spacing: 16) {
+                        ForEach(Array(yourActions.enumerated()), id: \.element.id) { index, item in
+                            DraggableRow(
+                                item: item,
+                                onDrop: { dragged, target in handleDrop(dragged, onto: target) },
+                                onIsTargeted: { targetID, targeted in
+                                    targetedActionID = targeted ? targetID : (targetedActionID == targetID ? nil : targetedActionID)
+                                },
+                                onDragging: { draggedID, isDragging in
+                                    draggingItemID = isDragging ? draggedID : (draggingItemID == draggedID ? nil : draggingItemID)
+                                },
+                                onMoveUp: index == 0 ? nil : { moveUp(inYours: index) },
+                                onMoveDown: { moveDown(inYours: index) }
+                            )
+                            .overlay {
+                                if targetedActionID == item.id && draggingItemID != item.id { DottedPlaceholder(label: "Replace") }
+                                else if draggingItemID == item.id { DottedPlaceholder() }
+                            }
+                        }
+                    }
+
+                    SectionHeader(title: "Other actions")
+
+                    VStack(spacing: 16) {
+                        ForEach(Array(otherActions.enumerated()), id: \.element.id) { index, item in
+                            DraggableRow(
+                                item: item,
+                                onDragging: { draggedID, isDragging in
+                                    draggingItemID = isDragging ? draggedID : (draggingItemID == draggedID ? nil : draggingItemID)
+                                },
+                                onMoveUp: { moveUp(inOthers: index) },
+                                onMoveDown: index == otherActions.count - 1 ? nil : { moveDown(inOthers: index) }
+                            )
+                            .overlay {
+                                if draggingItemID == item.id { DottedPlaceholder() }
+                            }
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .navigationTitle("Customise actions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { isPresented = false } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                            .font(.title2)
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 0) {
+                    Divider()
+
+                    Button {
+                        resetToDefaults()
+                    } label: {
+                        Text("Reset to default")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(16)
+                }
+                .background(.regularMaterial)
+            }
+        }
+    }
+
+    private func resetToDefaults() {
+        targetedActionID = nil
+        draggingItemID = nil
+        yourActions = defaultYourActions
+        otherActions = defaultOtherActions
+        persistActions()
+    }
+
+    private func moveUp(inYours index: Int) {
+        guard index > 0 else { return }
+        yourActions.swapAt(index, index - 1)
+        persistActions()
+    }
+
+    private func moveDown(inYours index: Int) {
+        if index < yourActions.count - 1 {
+            yourActions.swapAt(index, index + 1)
+        } else {
+            swap(&yourActions[index], &otherActions[0])
+        }
+        persistActions()
+    }
+
+    private func moveUp(inOthers index: Int) {
+        if index > 0 {
+            otherActions.swapAt(index, index - 1)
+        } else {
+            swap(&yourActions[yourActions.count - 1], &otherActions[0])
+        }
+        persistActions()
+    }
+
+    private func moveDown(inOthers index: Int) {
+        guard index < otherActions.count - 1 else { return }
+        otherActions.swapAt(index, index + 1)
+        persistActions()
+    }
+
+    private func handleDrop(_ draggedItem: ActionItem, onto target: ActionItem) {
+        if let from = yourActions.firstIndex(where: { $0.id == draggedItem.id }),
+           let to = yourActions.firstIndex(where: { $0.id == target.id }) {
+            yourActions.swapAt(from, to)
+            persistActions()
+        } else if let from = otherActions.firstIndex(where: { $0.id == draggedItem.id }),
+                  let to = yourActions.firstIndex(where: { $0.id == target.id }) {
+            otherActions[from] = yourActions[to]
+            yourActions[to] = draggedItem
+            persistActions()
+        }
+    }
+
+    private func persistActions() {
+        saveActions(yourActions, otherActions)
+    }
+}
+
+// MARK: - Supporting Views
+
+struct SectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.headline)
+            .padding(.top, 8)
+    }
+}
+
+struct ActionCard: View {
+    let item: ActionItem
+    var onMoveUp: (() -> Void)? = nil
+    var onMoveDown: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: item.icon)
+                .font(.system(size: 18))
+                .frame(width: 36, height: 36)
+                .background(Color(.systemGray5))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            Text(item.label)
+                .font(.body)
+
+            Spacer()
+
+            VStack(spacing: 4) {
+                ArrowButton(systemImage: "chevron.up", action: onMoveUp)
+                ArrowButton(systemImage: "chevron.down", action: onMoveDown)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct ArrowButton: View {
+    let systemImage: String
+    let action: (() -> Void)?
+
+    var body: some View {
+        Button {
+            action?()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .background(Color(.systemGray5))
+                .clipShape(Circle())
+                .foregroundStyle(action == nil ? Color(.tertiaryLabel) : Color(.label))
+        }
+        .disabled(action == nil)
+    }
+}
+
+struct DottedPlaceholder: View {
+    var label: String? = nil
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(.secondarySystemBackground))
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [6]))
+                .foregroundStyle(.secondary)
+            if let label {
+                Text(label).font(.body).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - Drag & Drop
+
+struct DraggableRow: View {
+    let item: ActionItem
+    var onDrop: ((ActionItem, ActionItem) -> Void)? = nil
+    var onIsTargeted: ((UUID, Bool) -> Void)? = nil
+    var onDragging: ((UUID, Bool) -> Void)? = nil
+    var onMoveUp: (() -> Void)? = nil
+    var onMoveDown: (() -> Void)? = nil
+    @State private var snapshot: UIImage? = nil
+    @State private var snapshotSize: CGSize = .zero
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(\.displayScale) var displayScale
+
+    var body: some View {
+        ActionCard(item: item, onMoveUp: onMoveUp, onMoveDown: onMoveDown)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                guard size.width > 0 else { return }
+                let renderer = ImageRenderer(
+                    content: ActionCard(item: item)
+                        .frame(width: size.width, height: size.height)
+                        .environment(\.colorScheme, colorScheme)
+                )
+                renderer.scale = displayScale
+                snapshot = renderer.uiImage
+                snapshotSize = size
+            }
+            .overlay {
+                DragHandleView(
+                    item: item,
+                    snapshot: snapshot,
+                    snapshotSize: snapshotSize,
+                    onDrop: onDrop,
+                    onIsTargeted: onIsTargeted,
+                    onDragging: onDragging
+                )
+            }
+    }
+}
+
+// Passes touches through on the trailing edge so SwiftUI buttons aren't blocked by the drag UIView.
+private class DragPassthroughView: UIView {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.contains(point) && point.x < bounds.width - 44
+    }
+}
+
+struct DragHandleView: UIViewRepresentable {
+    let item: ActionItem
+    let snapshot: UIImage?
+    let snapshotSize: CGSize
+    var onDrop: ((ActionItem, ActionItem) -> Void)?
+    var onIsTargeted: ((UUID, Bool) -> Void)?
+    var onDragging: ((UUID, Bool) -> Void)?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(item: item, snapshot: snapshot, snapshotSize: snapshotSize, onDrop: onDrop, onIsTargeted: onIsTargeted, onDragging: onDragging)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = DragPassthroughView()
+        view.backgroundColor = .clear
+        let drag = UIDragInteraction(delegate: context.coordinator)
+        drag.isEnabled = true
+        view.addInteraction(drag)
+        if onDrop != nil {
+            view.addInteraction(UIDropInteraction(delegate: context.coordinator))
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.item = item
+        context.coordinator.snapshot = snapshot
+        context.coordinator.snapshotSize = snapshotSize
+        context.coordinator.onDrop = onDrop
+        context.coordinator.onIsTargeted = onIsTargeted
+        context.coordinator.onDragging = onDragging
+    }
+
+    class Coordinator: NSObject, UIDragInteractionDelegate, UIDropInteractionDelegate {
+        nonisolated(unsafe) var item: ActionItem
+        nonisolated(unsafe) var snapshot: UIImage?
+        nonisolated(unsafe) var snapshotSize: CGSize
+        nonisolated(unsafe) var onDrop: ((ActionItem, ActionItem) -> Void)?
+        nonisolated(unsafe) var onIsTargeted: ((UUID, Bool) -> Void)?
+        nonisolated(unsafe) var onDragging: ((UUID, Bool) -> Void)?
+        nonisolated(unsafe) var liftLocation: CGPoint = .zero
+        nonisolated(unsafe) var isPlaceholderVisible = false
+        nonisolated(unsafe) var activeDragItemID: UUID? = nil
+
+        init(item: ActionItem, snapshot: UIImage?, snapshotSize: CGSize,
+             onDrop: ((ActionItem, ActionItem) -> Void)?, onIsTargeted: ((UUID, Bool) -> Void)?, onDragging: ((UUID, Bool) -> Void)?) {
+            self.item = item
+            self.snapshot = snapshot
+            self.snapshotSize = snapshotSize
+            self.onDrop = onDrop
+            self.onIsTargeted = onIsTargeted
+            self.onDragging = onDragging
+        }
+
+        // MARK: UIDragInteractionDelegate
+
+        func dragInteraction(_ interaction: UIDragInteraction, prefersFullSizePreviewsFor session: any UIDragSession) -> Bool {
+            true
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+            guard let data = try? JSONEncoder().encode(item) else { return [] }
+            activeDragItemID = item.id
+            let provider = NSItemProvider()
+            provider.registerDataRepresentation(forTypeIdentifier: UTType.json.identifier, visibility: .all) { completion in
+                completion(data, nil)
+                return nil
+            }
+            return [UIDragItem(itemProvider: provider)]
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, previewForLifting item: UIDragItem, session: any UIDragSession) -> UITargetedDragPreview? {
+            guard let image = snapshot, let sourceView = interaction.view else { return nil }
+
+            let outerView = UIView(frame: CGRect(origin: .zero, size: snapshotSize))
+            outerView.backgroundColor = .clear
+            outerView.layer.shadowColor = UIColor.black.cgColor
+            outerView.layer.shadowOpacity = 0.2
+            outerView.layer.shadowRadius = 12
+            outerView.layer.shadowOffset = CGSize(width: 0, height: 6)
+
+            let imageView = UIImageView(image: image)
+            imageView.frame = outerView.bounds
+            imageView.layer.cornerRadius = 12
+            imageView.clipsToBounds = true
+            outerView.addSubview(imageView)
+
+            let parameters = UIDragPreviewParameters()
+            parameters.visiblePath = UIBezierPath(roundedRect: outerView.bounds, cornerRadius: 12)
+            parameters.backgroundColor = .clear
+
+            let target = UIDragPreviewTarget(container: sourceView, center: CGPoint(x: sourceView.bounds.midX, y: sourceView.bounds.midY))
+            return UITargetedDragPreview(view: outerView, parameters: parameters, target: target)
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, willAnimateLiftWith animator: any UIDragAnimating, session: any UIDragSession) {
+            isPlaceholderVisible = false
+            liftLocation = session.location(in: interaction.view ?? UIView())
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, sessionDidMove session: any UIDragSession) {
+            guard !isPlaceholderVisible, let view = interaction.view else { return }
+            let current = session.location(in: view)
+            let distance = hypot(current.x - liftLocation.x, current.y - liftLocation.y)
+            if distance > 40 {
+                isPlaceholderVisible = true
+                let draggedID = activeDragItemID ?? item.id
+                DispatchQueue.main.async { self.onDragging?(draggedID, true) }
+            }
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+            isPlaceholderVisible = false
+            let draggedID = activeDragItemID ?? item.id
+            activeDragItemID = nil
+            DispatchQueue.main.async { self.onDragging?(draggedID, false) }
+        }
+
+        // MARK: UIDropInteractionDelegate
+
+        func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+            session.hasItemsConforming(toTypeIdentifiers: [UTType.json.identifier])
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+            onIsTargeted?(item.id, true)
+            return UIDropProposal(operation: .move)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) {
+            onIsTargeted?(item.id, false)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) {
+            onIsTargeted?(item.id, false)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+            let targetItem = item
+            onIsTargeted?(targetItem.id, false)
+            for dragItem in session.items {
+                dragItem.itemProvider.loadDataRepresentation(forTypeIdentifier: UTType.json.identifier) { data, _ in
+                    guard let data, let item = try? JSONDecoder().decode(ActionItem.self, from: data) else { return }
+                    DispatchQueue.main.async { self.onDrop?(item, targetItem) }
+                }
+            }
+        }
+    }
+}
+
+#Preview {
+    ContentView()
+}
